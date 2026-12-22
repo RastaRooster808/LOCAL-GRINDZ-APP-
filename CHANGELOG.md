@@ -4,6 +4,13 @@ All notable changes to Local Grindz are documented here.
 
 ---
 
+## [Unreleased] — Kula Mele: kahakō sings an octave up (2026-12-22)
+
+- A vowel with a kahakō (ā ē ī ō ū) now plays one octave higher and shows a
+  lighter shade of its key colour. The 13 keys and tap sign-in are unchanged.
+- Poster readings light lighter or darker to match the octave they play.
+- The "supported letters" message now lists W and ʻ.
+
 ## [Unreleased] — Gate 0: an outage now reads as an outage (2026-10-22)
 
 ### Fixed — all nine swallowed-error sites

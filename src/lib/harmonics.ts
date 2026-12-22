@@ -53,6 +53,26 @@ export function toIndices(word: string): number[] {
   return canonicalize(word).map(ch => INDEX_OF[ch]);
 }
 
+/**
+ * Octave offset per canonical letter: a vowel carrying a kahakō (ā ē ī ō ū)
+ * sings one octave up, everything else stays home. Index-aligned with
+ * `canonicalize`, so the 13 keys and tap sign-in are unchanged.
+ */
+export function octavesOf(word: string): number[] {
+  const out: number[] = [];
+  let last = '';
+  for (const ch of word.normalize('NFD')) {
+    if (ch === '\u0304') {                       // combining macron
+      if (last && 'AEIOU'.includes(last)) out[out.length - 1] = 1;
+      continue;
+    }
+    if (/[\u0300-\u036f]/.test(ch)) continue;
+    last = canonicalize(ch)[0] ?? '';
+    if (last) out.push(0);
+  }
+  return out;
+}
+
 // ── 2. Harmonic frequency (equal temperament, full precision) ───────────────
 export function frequencyOf(midi: number): number {
   return A4_HZ * Math.pow(2, (midi - A4_MIDI) / 12);
@@ -174,6 +194,13 @@ const NODES: HarmonicNode[] = ALPHABET.map((l, i) => {
     color: mostVivid(position * 360),
   };
 });
+
+/** A key's colour at an octave: same hue, lighter going up, darker going down. */
+export function octaveHex(index: number, octave = 0): string {
+  const { l, c, h, hex } = NODES[index].color;
+  if (!octave) return hex;
+  return oklch(Math.min(0.93, Math.max(0.35, l + octave * 0.14)), c, h).hex;
+}
 
 /** The full thirteen-key spectrum. Stable for the lifetime of the alphabet. */
 export function alphabetNodes(): HarmonicNode[] { return NODES; }

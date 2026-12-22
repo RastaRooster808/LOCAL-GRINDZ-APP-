@@ -9,7 +9,7 @@ import {
 } from '../lib/posterParse';
 import { buildScenePackage, buildSpectrumCard, type SpectrumCard } from '../lib/scenePackage';
 import { detectPitch } from '../lib/pitch';
-import { alphabetNodes, toIndices, frequencyOf } from '../lib/harmonics';
+import { alphabetNodes, toIndices, frequencyOf, octavesOf, octaveHex } from '../lib/harmonics';
 import { voiceLead } from '../lib/voiceLeading';
 import { litPhrase, callString } from '../lib/phoneticCodex';
 
@@ -84,6 +84,12 @@ function deriveName(email: string | undefined): string {
  *  folding rule (kahakō → base vowel, apostrophe → ʻokina) exists in one place. */
 const wordToSeq = toIndices;
 
+/** Kahakō octaves for a signature. Poster-made signatures carry a label rather
+ *  than a spelled word, so they stay in the home octave. */
+function octavesFor(word: string, seq: number[]): number[] {
+  return toIndices(word).join() === seq.join() ? octavesOf(word) : seq.map(() => 0);
+}
+
 // Spectrum construction now lives in src/lib/scenePackage.ts, built on the
 // harmonic engine. The former local buildSpectrum()/FOL/ORIGIN block was removed
 // so no second implementation can drift from it.
@@ -130,13 +136,16 @@ function playBass(midi: number, when = 0, dur = 0.9, gain = 0.09) {
  * leap, and no parallel octaves or fifths. That is the difference between a row
  * of notes and something that sounds composed.
  */
-function playVoiced(slots: number[], step = 0.42, onNote?: (slot: number, i: number) => void) {
+function playVoiced(slots: number[], octaves: number[] = [], step = 0.42,
+  onNote?: (slot: number, i: number) => void) {
   const nodes = alphabetNodes();
-  const melody = slots.map(s => nodes[s].midi);
+  // Lead the bass against the pitches that actually sound. Only vowels rise, so
+  // the melody never passes A5 and the bass register always has a candidate.
+  const melody = slots.map((s, i) => nodes[s].midi + 12 * (octaves[i] ?? 0));
   const voiced = voiceLead(melody);
   ac();
   voiced.forEach((v, i) => {
-    playNote(slots[i], i * step);
+    playNote(slots[i], i * step, 0.5, 0.16, octaves[i] ?? 0);
     playBass(v.bass, i * step, step * 2.1);
     if (onNote) setTimeout(() => onNote(slots[i], i), i * step * 1000);
   });
@@ -241,6 +250,7 @@ export function SignatureSong() {
   const [sig, setSig] = useState<{ word: string; seq: number[] } | null>(null);
   const [enrollWord, setEnrollWord] = useState('ALOHA');
   const [active, setActive] = useState<number | null>(null);       // key currently lit
+  const [activeOctave, setActiveOctave] = useState(0);
   const [attempt, setAttempt] = useState<number[]>([]);            // sign-in taps so far
   const [unlocked, setUnlocked] = useState(false);
   // Arrival: a brief "being prepared" beat, then the space. `exploring` reveals
@@ -295,15 +305,15 @@ export function SignatureSong() {
     } catch { /* ignore */ }
   }, []);
 
-  const flash = useCallback((slot: number, dur = 380) => {
-    setActive(slot);
+  const flash = useCallback((slot: number, octave = 0, dur = 380) => {
+    setActive(slot); setActiveOctave(octave);
     if (litTimer.current) clearTimeout(litTimer.current);
     litTimer.current = setTimeout(() => setActive(null), dur);
   }, []);
 
   /** A signature always sounds as two voices, correctly led. */
-  const playSeq = useCallback((seq: number[]) => {
-    playVoiced(seq, 0.42, s => flash(s));
+  const playSeq = useCallback((seq: number[], octaves: number[] = []) => {
+    playVoiced(seq, octaves, 0.42, (s, i) => flash(s, octaves[i] ?? 0));
   }, [flash]);
 
   /** Play colour-notes with their octaves — how the poster actually sounds. */
@@ -311,7 +321,7 @@ export function SignatureSong() {
     ac();
     notes.forEach((n, i) => {
       playNote(n.slot, i * 0.42, 0.5, 0.16, n.octave);
-      setTimeout(() => flash(n.slot), i * 420);
+      setTimeout(() => flash(n.slot, n.octave), i * 420);
     });
   }, [flash]);
 
@@ -328,7 +338,7 @@ export function SignatureSong() {
         setUnlocked(true); setStatus(''); setStatusKind('');
         setPreparing(true); setExploring(false);
         setTimeout(() => setPreparing(false), 1600);
-        playSeq(sig.seq);
+        playSeq(sig.seq, octavesFor(sig.word, sig.seq));
         trackEvent('signature_unlock', { by: 'tap' });
         return [];
       }
@@ -441,12 +451,12 @@ export function SignatureSong() {
 
   const saveSignature = useCallback(() => {
     const seq = wordToSeq(enrollWord);
-    if (seq.length < 2) { setStatus('Use at least two supported letters (A E I O U H K L M N P).'); setStatusKind('err'); return; }
+    if (seq.length < 2) { setStatus('Use at least two supported letters (A E I O U H K L M N P W ʻ).'); setStatusKind('err'); return; }
     const rec = { word: enrollWord.toUpperCase(), seq };
     try { localStorage.setItem(SIG_KEY, JSON.stringify(rec)); } catch { /* quota */ }
     setSig(rec); setStatus('Signature saved. Play it back to light in.'); setStatusKind('ok');
     setMode('signin'); setAttempt([]); setUnlocked(false);
-    playSeq(seq);
+    playSeq(seq, octavesFor(rec.word, seq));
   }, [enrollWord, playSeq]);
 
   const resetSignin = useCallback(() => {
@@ -683,6 +693,7 @@ export function SignatureSong() {
   useEffect(() => () => { if (posterUrl) URL.revokeObjectURL(posterUrl); }, [posterUrl]);
 
   const enrollSeq = wordToSeq(enrollWord);
+  const enrollOctaves = octavesOf(enrollWord);
 
   return (
     <div className="sig-shell">
@@ -751,7 +762,7 @@ export function SignatureSong() {
           <button
             key={l.ch}
             className={'sig-key' + (active === i ? ' lit' : '')}
-            style={{ '--key': l.color } as React.CSSProperties}
+            style={{ '--key': active === i ? octaveHex(i, activeOctave) : l.color } as React.CSSProperties}
             onClick={() => hitKey(i)}
             aria-label={`${l.ch === 'ʻ' ? 'ʻokina' : l.ch}, ${l.color}`}
           >
@@ -773,10 +784,10 @@ export function SignatureSong() {
           <p className="sig-lead">Tap the colours, or pick a word to hear it sing:</p>
           <div className="sig-words">
             {WORDS.map(({ w, mean }) => (
-              <button key={w} className="sig-word" onClick={() => playSeq(wordToSeq(w))}>
+              <button key={w} className="sig-word" onClick={() => playSeq(wordToSeq(w), octavesOf(w))}>
                 <span className="sig-word-w">{w}</span>
                 <span className="sig-word-m">{mean}</span>
-                <span className="sig-word-dots">{wordToSeq(w).map((s, i) => <i key={i} style={{ background: LETTERS[s].color }} />)}</span>
+                <span className="sig-word-dots">{wordToSeq(w).map((s, i) => <i key={i} style={{ background: octaveHex(s, octavesOf(w)[i]) }} />)}</span>
               </button>
             ))}
           </div>
@@ -791,11 +802,11 @@ export function SignatureSong() {
             placeholder="ALOHA" autoCapitalize="characters" />
           <div className="sig-preview" aria-label="Signature preview">
             {enrollSeq.length
-              ? enrollSeq.map((s, i) => <span key={i} className="sig-dot" style={{ background: LETTERS[s].color }} title={LETTERS[s].ch}>{LETTERS[s].ch}</span>)
-              : <span className="sig-muted">Type Hawaiian letters — A E I O U · H K L M N P W · ʻokina (apostrophe)</span>}
+              ? enrollSeq.map((s, i) => <span key={i} className="sig-dot" style={{ background: octaveHex(s, enrollOctaves[i]) }} title={LETTERS[s].ch + (enrollOctaves[i] ? ' (kahakō, one octave up)' : '')}>{enrollOctaves[i] ? (LETTERS[s].ch + '\u0304').normalize('NFC') : LETTERS[s].ch}</span>)
+              : <span className="sig-muted">Type Hawaiian letters — A E I O U · H K L M N P W · ʻokina (apostrophe) · kahakō (ā) sings an octave up</span>}
           </div>
           <div className="sig-actions">
-            <button className="sig-btn" onClick={() => playSeq(enrollSeq)} disabled={enrollSeq.length < 1}>▶ Hear it</button>
+            <button className="sig-btn" onClick={() => playSeq(enrollSeq, enrollOctaves)} disabled={enrollSeq.length < 1}>▶ Hear it</button>
             <button className="sig-btn primary" onClick={saveSignature} disabled={enrollSeq.length < 2}>Save my signature</button>
           </div>
           <div className="sig-suggest">
@@ -822,14 +833,14 @@ export function SignatureSong() {
               <div className="sig-progress" aria-label="Progress">
                 {sig.seq.map((s, i) => (
                   <span key={i} className={'sig-pip' + (i < attempt.length ? ' done' : '')}
-                    style={{ background: i < attempt.length ? LETTERS[s].color : undefined }} />
+                    style={{ background: i < attempt.length ? octaveHex(s, octavesFor(sig.word, sig.seq)[i]) : undefined }} />
                 ))}
               </div>
               <div className="sig-actions">
                 <button className={'sig-btn' + (listening ? ' listening' : '')} onClick={startMic} aria-pressed={listening}>
                   {listening ? '● Listening…' : '🎤 Sing it'}
                 </button>
-                <button className="sig-btn" onClick={() => playSeq(sig.seq)}>▶ Remind me</button>
+                <button className="sig-btn" onClick={() => playSeq(sig.seq, octavesFor(sig.word, sig.seq))}>▶ Remind me</button>
                 <button className="sig-btn" onClick={resetSignin}>↺ Restart</button>
               </div>
             </>
